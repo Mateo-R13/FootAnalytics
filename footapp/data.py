@@ -1232,6 +1232,7 @@ class FootData:
         npg = {-int(p["id"]): float(p.get("npg") or 0) for p in data.get("players", [])}
         df["npxg"] = df["player_id"].map(npxg)
         df["nonPenaltyGoals"] = df["player_id"].map(npg)
+        df["defensiveActions"] = np.nan  # aucune statistique défensive chez Understat : inconnu, pas 0
         df.attrs["source"] = "Understat"
         return df
 

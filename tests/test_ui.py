@@ -463,8 +463,10 @@ def test_secours_understat_tableau_de_bord(qapp, recorded, meta):
         wait_idle(qapp, w)
         assert w.state.players.attrs.get("source") == "Understat"
         assert not crashes, crashes
-        scorers = w.page("dashboard").leaders[0]
-        assert all(name.text() and value.text() for _, _, name, value in scorers.rows)
+        cards = {card.metric_key: card for card in w.page("dashboard").leaders}
+        assert all(name.text() and value.text() for _, _, name, value in cards["goals"].rows)
+        # Understat ne fournit rien sur la défense : carte vide plutôt que cinq joueurs à 0
+        assert not any(name.text() or value.text() for _, _, name, value in cards["defensiveActions"].rows)
     finally:
         w.close()
         sys.excepthook = previous_hook
@@ -486,6 +488,8 @@ def test_classement_d_ensemble_et_par_conference_sans_doublon(qapp, window):
     dashboard = w.page("dashboard")
     assert dashboard.k_matches.value.text() == "20"  # 4 équipes x 10 matchs / 2
     assert dashboard.k_goals.value.text() == "75"
+    xg = w.state.players["expectedGoals"].sum()
+    assert dashboard.k_xg.sub.text() == f"buts - xG : {75 - xg:+.1f}"
     assert dashboard.k_leader.value.text() == "C"
     assert list(dashboard.table.model_.dataframe()["Équipe"]) == ["C", "A", "D", "B"]
     teams = [label for kind, label, *_ in w._palette_entries() if kind == "team"]
