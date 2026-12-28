@@ -64,6 +64,13 @@ def test_centiles_et_sens_inverse():
     assert pct.max().max() == pytest.approx(100)
 
 
+def test_centiles_inverses_avec_donnees_manquantes():
+    pool = pd.DataFrame({"possessionLost": [1.0, 2.0, 3.0, 4.0, None, None, None, None], "goals": [None] * 8})
+    pct = percentiles(pool.astype(float), ["possessionLost", "goals"], lower_is_better={"possessionLost", "goals"})
+    assert pct["possessionLost"].iloc[:4].tolist() == [100, 75, 50, 25]
+    assert pct["possessionLost"].iloc[4:].isna().all() and pct["goals"].isna().all()
+
+
 def test_rang():
     df = players()
     assert rank_in(df, "goals", 5) == "1e / 5"

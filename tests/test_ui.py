@@ -443,6 +443,83 @@ def test_secours_espn(qapp, recorded):
         sys.excepthook = previous_hook
 
 
+def test_secours_understat_tableau_de_bord(qapp, recorded, meta):
+    """Sofascore indisponible : joueurs et classement Understat n'ont pas de team_id, les tops 5 s'affichent quand
+    même."""
+    from footapp.data import FootData
+    from footapp.ui.main_window import MainWindow
+    from footapp.ui.settings import open_settings
+    from tests.conftest import FailingClient, ReplayUnderstat
+
+    for key, value in (("page", "dashboard"), ("competition", meta["ut"]), ("season_id", meta["sid"])):
+        open_settings().setValue(key, value)
+    crashes = []
+    previous_hook = sys.excepthook
+    sys.excepthook = lambda *exc: crashes.append(exc)
+    w = MainWindow(data=FootData(FailingClient(recorded["responses"]), ReplayUnderstat(recorded["understat"])),
+                   check_updates=False)
+    try:
+        w.show()
+        wait_idle(qapp, w)
+        assert w.state.players.attrs.get("source") == "Understat"
+        assert not crashes, crashes
+        scorers = w.page("dashboard").leaders[0]
+        assert all(name.text() and value.text() for _, _, name, value in scorers.rows)
+    finally:
+        w.close()
+        sys.excepthook = previous_hook
+
+
+def test_classement_d_ensemble_et_par_conference_sans_doublon(qapp, window):
+    """MLS : classement d'ensemble + conférences ; chaque équipe ne compte qu'une fois."""
+    import pandas as pd
+
+    w, errors, crashes = window
+    standings = pd.DataFrame({
+        "Groupe": ["Est", "Est", "Ensemble", "Ensemble", "Ensemble", "Ensemble", "Ouest", "Ouest"],
+        "Pos": [1, 2, 1, 2, 3, 4, 1, 2], "Équipe": ["A", "B", "C", "A", "D", "B", "C", "D"],
+        "J": [10] * 8, "G": [5] * 8, "N": [2] * 8, "P": [3] * 8,
+        "BP": [20, 10, 30, 20, 15, 10, 30, 15], "BC": [10] * 8, "Diff": [10, 0, 20, 10, 5, 0, 20, 5],
+        "Pts": [17, 11, 25, 17, 14, 11, 25, 14], "Pts/match": [1.7, 1.1, 2.5, 1.7, 1.4, 1.1, 2.5, 1.4],
+        "team_id": [1, 2, 3, 1, 4, 2, 3, 4]})
+    w.state._on_standings(standings)
+    dashboard = w.page("dashboard")
+    assert dashboard.k_matches.value.text() == "20"  # 4 équipes x 10 matchs / 2
+    assert dashboard.k_goals.value.text() == "75"
+    assert dashboard.k_leader.value.text() == "C"
+    assert list(dashboard.table.model_.dataframe()["Équipe"]) == ["C", "A", "D", "B"]
+    teams = [label for kind, label, *_ in w._palette_entries() if kind == "team"]
+    assert sorted(teams) == ["A", "B", "C", "D"]
+    w.show_page("standings")
+    wait_idle(qapp, w)
+    page = w.page("standings")
+    assert len(page.table.model_.dataframe()) == 8  # le tableau garde les trois classements
+    assert len(page.points.figure.axes[0].patches) == 4  # les graphiques, une barre par équipe
+    assert not crashes and not errors, (crashes, errors)
+
+
+def test_journee_dont_le_seul_match_commence_est_en_direct(qapp, window):
+    """Aucun match terminé mais un en direct : la page reste sur la journée et l'affiche."""
+    from datetime import datetime
+
+    w, _, crashes = window
+    w.show_page("matches")
+    wait_idle(qapp, w)
+    page = w.page("matches")
+    index = page.round_box.currentIndex()
+    assert index > 0  # il existe une journée précédente vers laquelle reculer
+    live = {"id": -1, "status": "inprogress", "status_label": "2nd half", "date": datetime(2026, 10, 24, 19),
+            "home": "A", "away": "B", "home_id": 1, "away_id": 2, "home_score": 1, "away_score": 0}
+    upcoming = {**live, "id": -2, "status": "notstarted", "home_score": None, "away_score": None}
+    page._auto_round = True
+    page._on_events([live, upcoming])
+    wait_idle(qapp, w)
+    assert page.round_box.currentIndex() == index
+    assert page.events_list.currentItem().data(Qt.ItemDataRole.UserRole)["id"] == live["id"]
+    assert not crashes, crashes
+    page.live_timer.stop()
+
+
 def test_tailles_de_police_adaptees_a_macos():
     from footapp.ui import theme
     qss = "QLabel { font-size: 9pt; } #A { font-size: 10.5pt; padding: 4px; }"
