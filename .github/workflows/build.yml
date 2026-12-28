@@ -27,7 +27,7 @@ jobs:
           - system: windows
             os: windows-latest
           - system: macos
-            os: macos-14
+            os: macos-15
           - system: linux
             os: ubuntu-24.04
     runs-on: ${{ matrix.os }}
