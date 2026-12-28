@@ -6,9 +6,11 @@ import pytest
 from footapp.analysis import (
     adjusted_rand,
     composite_index,
+    group_rows,
     huber_fit,
     kmeans,
     one_row_per_team,
+    overall_table,
     pca_2d,
     per90,
     percentiles,
@@ -70,6 +72,43 @@ def test_centiles_inverses_avec_donnees_manquantes():
     pct = percentiles(pool.astype(float), ["possessionLost", "goals"], lower_is_better={"possessionLost", "goals"})
     assert pct["possessionLost"].iloc[:4].tolist() == [100, 75, 50, 25]
     assert pct["possessionLost"].iloc[4:].isna().all() and pct["goals"].isna().all()
+
+
+def conferences(groupes: dict) -> pd.DataFrame:
+    """Classement à plusieurs groupes : {groupe: [(équipe, pts, victoires, diff, bp), …]}, dans l'ordre donné."""
+    return pd.DataFrame([{"Groupe": nom, "Pos": i, "Équipe": team, "Pts": pts, "G": g, "Diff": diff, "BP": bp}
+                         for nom, rows in groupes.items() for i, (team, pts, g, diff, bp) in enumerate(rows, 1)])
+
+
+def test_classement_d_ensemble_calcule_quand_seules_les_conferences_existent():
+    """MLS avant publication du classement d'ensemble : points, puis victoires, différence et buts marqués."""
+    standings = conferences({"Est": [("A", 20, 6, 5, 20), ("B", 10, 3, 0, 9)],
+                             "Ouest": [("C", 30, 9, 9, 25), ("D", 20, 6, 5, 22), ("E", 20, 5, 9, 30),
+                                       ("F", 20, 6, 7, 18)]})
+    table, computed = overall_table(standings)
+    assert computed
+    assert table["Équipe"].tolist() == ["C", "F", "D", "A", "E", "B"]
+    assert table["Pos"].tolist() == [1, 2, 3, 4, 5, 6]
+
+
+def test_classement_d_ensemble_publie_garde_tel_quel():
+    overall = [("C", 30, 9, 9, 25), ("A", 20, 6, 5, 20), ("D", 20, 6, 5, 22), ("B", 10, 3, 0, 9)]
+    standings = conferences({"Est": [overall[1], overall[3]], "Ensemble": overall, "Ouest": [overall[0], overall[2]]})
+    table, computed = overall_table(standings)
+    assert not computed
+    assert table["Équipe"].tolist() == ["C", "A", "D", "B"] and table["Pos"].tolist() == [1, 2, 3, 4]
+
+
+@pytest.mark.parametrize("ordre", [("Est", "Ensemble", "Ouest"), ("Ensemble", "Est", "Ouest"),
+                                   ("Poule E", "Ouest", "Ensemble", "Est")])
+def test_ligne_de_conference_quel_que_soit_l_ordre_des_classements(ordre):
+    """MLS : l'ordre des classements varie d'une saison à l'autre ; en 2020 il y avait aussi des poules."""
+    rows = {t: (t, 10, 3, 0, 9) for t in "ABCDEF"}
+    groupes = {"Est": [rows[t] for t in "ABC"], "Ouest": [rows[t] for t in "DEF"],
+               "Ensemble": [rows[t] for t in "DABEFC"], "Poule E": [rows[t] for t in "AB"]}
+    table = group_rows(conferences({nom: groupes[nom] for nom in ordre}))
+    assert dict(zip(table["Équipe"], table["Groupe"], strict=True)) == {
+        "A": "Est", "B": "Est", "C": "Est", "D": "Ouest", "E": "Ouest", "F": "Ouest"}
 
 
 def test_une_ligne_par_equipe_sans_classement_d_ensemble():

@@ -351,6 +351,31 @@ def one_row_per_team(standings: pd.DataFrame) -> pd.DataFrame:
     return overall.drop(columns="Groupe").reset_index(drop=True)
 
 
+def group_rows(standings: pd.DataFrame) -> pd.DataFrame:
+    """Une ligne par équipe : celle de sa conférence ou de son groupe, quel que soit l'ordre des classements.
+
+    MLS : le classement d'ensemble ne sert qu'à défaut de conférence, et une conférence passe avant ses poules
+    (MLS 2020)."""
+    if "Groupe" not in standings or not standings["Équipe"].duplicated().any():
+        return standings
+    size = standings.groupby("Groupe")["Équipe"].transform("size")
+    priority = size.where(size < standings["Équipe"].nunique(), 0)  # le classement d'ensemble en dernier
+    preferred = priority.sort_values(ascending=False, kind="stable").index
+    return standings.loc[preferred].drop_duplicates("Équipe").sort_index()
+
+
+def overall_table(standings: pd.DataFrame) -> tuple[pd.DataFrame, bool]:
+    """Classement toutes équipes confondues ; le booléen dit s'il est calculé ici.
+
+    Sans classement d'ensemble publié (MLS avant la saison ou via ESPN, poules de coupe d'Europe), les équipes
+    sont reclassées aux points, puis victoires, différence de buts et buts marqués."""
+    teams = one_row_per_team(standings)
+    if "Groupe" not in standings or standings["Groupe"].value_counts().iloc[0] == standings["Équipe"].nunique():
+        return teams, False
+    teams = teams.sort_values(["Pts", "G", "Diff", "BP"], ascending=False, kind="stable").reset_index(drop=True)
+    return teams.assign(Pos=range(1, len(teams) + 1)), True
+
+
 def xg_table(tm: pd.DataFrame) -> pd.DataFrame:
     """Classement réel vs classement « mérité » (xPts) à partir des lignes équipe x match."""
     if tm.empty:
