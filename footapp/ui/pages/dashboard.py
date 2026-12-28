@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ...analysis import one_row_per_team
 from .. import charts, theme
 from ..widgets import Card, ChartWidget, DataTable, KpiTile, chart_card, icon, named, table_card
 from . import Page
@@ -85,7 +86,8 @@ class LeaderCard(Card):
                 name.setToolTip(f"{r.player} - {r.team}")
                 v = r[self.metric_key]
                 value.setText(f"{v:.2f}" if not float(v).is_integer() else f"{v:.0f}")
-                self.team_ids[i] = int(r.team_id)
+                # secours Understat : pas d'identifiant d'équipe (donc pas de logo)
+                self.team_ids[i] = int(r.team_id) if pd.notna(r.team_id) else None
             else:
                 name.setText("")
                 value.setText("")
@@ -169,6 +171,7 @@ class DashboardPage(Page):
         if df.empty:
             self.table.set_dataframe(df)
             return
+        df = one_row_per_team(df)
         played = int(df["J"].sum() // 2)
         goals = int(df["BP"].sum())
         self.k_matches.set(str(played), self.ctx.label)
@@ -228,5 +231,5 @@ class DashboardPage(Page):
         if players.empty:
             return
         xg = players["expectedGoals"].sum()
-        goals = standings["BP"].sum() if not standings.empty else players["goals"].sum()
+        goals = one_row_per_team(standings)["BP"].sum() if not standings.empty else players["goals"].sum()
         self.k_xg.set(f"{xg:.1f}", f"buts - xG : {goals - xg:+.1f}")

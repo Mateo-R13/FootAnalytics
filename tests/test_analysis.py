@@ -8,6 +8,7 @@ from footapp.analysis import (
     composite_index,
     huber_fit,
     kmeans,
+    one_row_per_team,
     pca_2d,
     per90,
     percentiles,
@@ -62,6 +63,21 @@ def test_centiles_et_sens_inverse():
     # ballons perdus : moins = mieux, donc le joueur 4 (1 ballon perdu) a le meilleur centile
     assert pct["possessionLost"].idxmax() == 4
     assert pct.max().max() == pytest.approx(100)
+
+
+def test_centiles_inverses_avec_donnees_manquantes():
+    pool = pd.DataFrame({"possessionLost": [1.0, 2.0, 3.0, 4.0, None, None, None, None], "goals": [None] * 8})
+    pct = percentiles(pool.astype(float), ["possessionLost", "goals"], lower_is_better={"possessionLost", "goals"})
+    assert pct["possessionLost"].iloc[:4].tolist() == [100, 75, 50, 25]
+    assert pct["possessionLost"].iloc[4:].isna().all() and pct["goals"].isna().all()
+
+
+def test_une_ligne_par_equipe_sans_classement_d_ensemble():
+    """Groupes qui se recoupent sans qu'aucun ne contienne tout le monde : première ligne de chaque équipe."""
+    standings = pd.DataFrame({"Groupe": ["Est", "Est", "Ouest", "Ouest"], "Équipe": ["A", "B", "C", "A"],
+                              "Pts": [9, 6, 4, 9]})
+    table = one_row_per_team(standings)
+    assert table["Équipe"].tolist() == ["A", "B", "C"] and "Groupe" not in table
 
 
 def test_rang():

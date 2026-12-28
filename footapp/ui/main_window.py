@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
 )
 
 from .. import updates
+from ..analysis import one_row_per_team
 from ..api.espn import EspnClient
 from ..api.sofascore import SofascoreClient
 from ..api.understat import UnderstatClient
@@ -250,7 +251,8 @@ class MainWindow(QMainWindow):
         entries: list[tuple[str, str, str, Any]] = [("page", NAV_LABELS[k].replace("&&", "&"), "page", k)
                                                     for k in self._page_classes]
         if not self.state.standings.empty:
-            entries += [("team", r["Équipe"], "équipe", r["Équipe"]) for _, r in self.state.standings.iterrows()]
+            entries += [("team", name, "équipe", name)
+                        for name in one_row_per_team(self.state.standings)["Équipe"]]
         players = self.state.players
         if not players.empty:
             for r in players.sort_values("minutesPlayed", ascending=False).itertuples():

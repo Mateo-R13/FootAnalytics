@@ -207,7 +207,7 @@ class MatchesPage(Page):
 
     def _on_events(self, events):
         self.events_list.clear()
-        last_finished = None
+        last_finished = live = None
         for e in events:
             played = e["status"] in ("finished", "inprogress")
             score = f"{e['home_score']} - {e['away_score']}" if played else e["date"].strftime("%H:%M")
@@ -219,10 +219,13 @@ class MatchesPage(Page):
             self.events_list.addItem(item)
             if e["status"] == "finished":
                 last_finished = item
+            elif e["status"] == "inprogress" and live is None:
+                live = item
         self._refresh_logos()
         auto, self._auto_round = getattr(self, "_auto_round", False), False
-        if last_finished:
-            self.events_list.setCurrentItem(last_finished)
+        shown = last_finished if last_finished is not None else live
+        if shown is not None:
+            self.events_list.setCurrentItem(shown)
         elif auto and self.round_box.currentIndex() > 0:
             # journée en cours pas encore jouée : on affiche la précédente
             self.round_box.setCurrentIndex(self.round_box.currentIndex() - 1)

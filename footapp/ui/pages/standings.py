@@ -1,7 +1,7 @@
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QLabel, QSplitter, QTabWidget
 
-from ...analysis import xg_table
+from ...analysis import one_row_per_team, xg_table
 from .. import charts
 from ..widgets import ChartWidget, DataTable, chart_card, named, signed_color, table_card, tool_button
 from . import Page
@@ -103,12 +103,13 @@ class StandingsPage(Page):
             self.scatter.message("Pas de classement pour cette compétition")
             self.points.message("")
             return
-        plot = df.assign(**{"Buts marqués": df["BP"], "Buts encaissés": df["BC"]})
+        teams = one_row_per_team(df)
+        plot = teams.assign(**{"Buts marqués": teams["BP"], "Buts encaissés": teams["BC"]})
         charts.scatter(self.scatter, plot, "Buts marqués", "Buts encaissés", "Équipe",
-                       f"Attaque vs défense - {self.ctx.label}", n_labels=len(df),
+                       f"Attaque vs défense - {self.ctx.label}", n_labels=len(teams),
                        subtitle="En haut à droite : meilleure attaque et meilleure défense")
         self.scatter.figure.axes[0].invert_yaxis()
         self.scatter.draw()
-        ranked = df.sort_values("Pts/match", ascending=False)
+        ranked = teams.sort_values("Pts/match", ascending=False)
         charts.bar_ranking(self.points, ranked["Équipe"].tolist(), ranked["Pts/match"].values,
                            "Points par match", self.ctx.label)

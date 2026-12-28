@@ -27,7 +27,7 @@ jobs:
           - system: windows
             os: windows-latest
           - system: macos
-            os: macos-14
+            os: macos-15
           - system: linux
             os: ubuntu-24.04
     runs-on: ${{ matrix.os }}
@@ -59,9 +59,10 @@ jobs:
         if: runner.os == 'Windows'
         run: mypy
 
+      # CVE-2026-137940 (pillow 13.0.0) : ignorée faute de version corrigée, à retirer dès qu'il y en a une
       - name: Vérifier les failles connues des dépendances
         if: runner.os == 'Windows'
-        run: pip-audit -r requirements.lock
+        run: pip-audit -r requirements.lock --ignore-vuln CVE-2026-137940
 
       - name: Vérifier que la version de l'application correspond au tag
         if: startsWith(github.ref, 'refs/tags/v')

@@ -46,7 +46,8 @@ def percentiles(pool: pd.DataFrame, keys: list[str],
     pct = pool[keys].rank(pct=True, method="average") * 100
     for k in keys:
         if k in lower_is_better:
-            pct[k] = 100 - pct[k] + 100 / len(pool)
+            # rang calculé sur les seules valeurs connues : la correction aussi
+            pct[k] = 100 - pct[k] + 100 / max(pool[k].count(), 1)
     return pct
 
 
@@ -333,6 +334,21 @@ def expected_points(xg_for: float, xg_against: float) -> float:
         return np.nan
     win, draw, _ = outcome_probabilities(xg_for, xg_against)
     return 3 * win + draw
+
+
+def one_row_per_team(standings: pd.DataFrame) -> pd.DataFrame:
+    """Classement avec une seule ligne par équipe, pour les totaux et les graphiques.
+
+    Sofascore peut publier à la fois un classement d'ensemble et ceux des conférences (MLS) : on garde celui
+    d'ensemble ; s'il n'y en a pas, la première ligne de chaque équipe."""
+    if "Groupe" not in standings or not standings["Équipe"].duplicated().any():
+        return standings
+    sizes = standings["Groupe"].value_counts()
+    if sizes.iloc[0] == standings["Équipe"].nunique():
+        overall = standings[standings["Groupe"] == sizes.index[0]]
+    else:
+        overall = standings.drop_duplicates("Équipe")
+    return overall.drop(columns="Groupe").reset_index(drop=True)
 
 
 def xg_table(tm: pd.DataFrame) -> pd.DataFrame:
