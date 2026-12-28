@@ -440,3 +440,38 @@ def test_saison_sans_journees_semaines_calendaires():
     assert [e["id"] for e in data.round_events(242, 1, rounds[0])] == [1, 2]
     assert [e["id"] for e in data.upcoming_events(242, 1)] == [4, 5]
     assert sum("/events/last/0" in p for p in asked) == 1  # saison relue en mémoire, pas re-demandée
+
+
+def test_seules_les_phases_finales_publiees_la_saison_reste_complete():
+    """MLS 2023-2026 : /rounds ne liste que les play-offs. La saison régulière est ajoutée en semaines, sinon
+    xG, xPts et pronostics reposent sur les seuls matchs de play-offs."""
+    def event(eid, ts, status):
+        return {"id": eid, "startTimestamp": ts, "status": {"type": status, "description": ""},
+                "homeTeam": {"id": eid, "name": f"H{eid}"}, "awayTeam": {"id": 100 + eid, "name": f"A{eid}"},
+                "homeScore": {"current": 1} if status == "finished" else {},
+                "awayScore": {"current": 0} if status == "finished" else {}}
+
+    monday = int(pd.Timestamp("2026-10-12 12:00").timestamp())
+    day = 86400
+    regular, playoff = event(1, monday, "finished"), event(2, monday + 7 * day, "finished")
+    final = event(3, monday + 14 * day, "notstarted")
+    pages = {"/rounds": {"rounds": [{"round": 5, "slug": "semifinals", "name": "Semifinals"},
+                                    {"round": 29, "slug": "final", "name": "Final"}],
+                         "currentRound": {"round": 29}},
+             "/events/last/0": {"events": [regular, playoff], "hasNextPage": False},
+             "/events/next/0": {"events": [final], "hasNextPage": False},
+             "/events/round/5/slug/semifinals": {"events": [playoff]},
+             "/events/round/29/slug/final": {"events": [final]}}
+
+    class Fake:
+        def get(self, path, ttl=3600, permanent=False, slim=None):
+            return next((v for k, v in pages.items() if path.endswith(k)), None)
+
+    data = FootData(Fake())
+    rounds, current = data.rounds(242, 1)
+    assert [r["name"] for r in rounds] == [
+        "Semaine du 12/10/2026", "Semaine du 19/10/2026", "Semaine du 26/10/2026", "Semifinals", "Final"]
+    assert current == 3  # la semaine du prochain match
+    matches = data.team_matches(242, 1)
+    assert sorted(matches["team"]) == ["A1", "A2", "H1", "H2"]  # saison régulière comprise, sans doublon
+    assert [e["id"] for e in data.upcoming_events(242, 1)] == [3]
