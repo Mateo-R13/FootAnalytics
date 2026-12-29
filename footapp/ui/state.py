@@ -336,15 +336,26 @@ class AppState(QObject):
         tm = self.team_matches
         model_names = sorted(tm["team"].unique()) if tm is not None and not tm.empty else []
         ids = self.team_logo_ids(model_names)
-        return model_names, {tid: name for name, tid in ids.items()}
+        by_id = {tid: name for name, tid in ids.items() if pd.notna(tid)}
+        by_id.update({ids[n]: n for n in model_names if n in ids and pd.notna(ids[n])})  # le nom du modèle l'emporte
+        return model_names, by_id
 
     def team_logo_ids(self, names) -> dict:
-        """Noms d'équipes (éventuellement Understat) -> team_id Sofascore pour les logos."""
-        direct = {r["Équipe"]: r["team_id"] for _, r in self.standings.iterrows()} if not self.standings.empty else {}
-        missing = [n for n in names if n not in direct]
-        if missing:
-            direct.update(link_team_ids(missing, self.standings))
-        return direct
+        """Noms d'équipes -> team_id Sofascore (logos, lien entre le classement et le modèle).
+
+        Les matchs Sofascore portent l'identifiant de chaque équipe, y compris celles absentes du classement (tours
+        préliminaires). Seuls les noms d'une autre source (Understat, ESPN) sont rapprochés au plus ressemblant, et
+        jamais d'une équipe déjà reconnue sous son nom exact."""
+        standings, tm = self.standings, self.team_matches
+        known = {r["Équipe"]: r["team_id"] for _, r in standings.iterrows()} if not standings.empty else {}
+        if tm is not None and "team_id" in tm:
+            played = tm.dropna(subset=["team_id"])
+            known.update(zip(played["team"], played["team_id"].astype(int), strict=True))
+        missing = [n for n in names if n not in known]
+        if missing and not standings.empty and "team_id" in standings:
+            taken = {known[n] for n in names if n in known}
+            known.update(link_team_ids(missing, standings[~standings["team_id"].isin(taken)]))
+        return known
 
     # --- liste de suivi ------------------------------------------------------------
     def watchlist(self) -> dict:

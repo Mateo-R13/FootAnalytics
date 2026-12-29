@@ -1044,6 +1044,7 @@ class FootData:
             for side, other, team, opp in sides:
                 rows.append({
                     "date": e["date"], "team": team, "opponent": opp, "venue": "Dom." if side == "home" else "Ext.",
+                    "team_id": e[f"{side}_id"],
                     "gf": e[f"{side}_score"], "ga": e[f"{other}_score"],
                     "xg": val("expectedGoals", side), "xga": val("expectedGoals", other),
                     "npxg": np.nan, "npxga": np.nan, "xpts": np.nan,
