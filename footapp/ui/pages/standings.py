@@ -103,7 +103,12 @@ class StandingsPage(Page):
             self.scatter.message("Pas de classement pour cette compétition")
             self.points.message("")
             return
-        teams = one_row_per_team(df)
+        # sans match joué, ni points par match ni attaque/défense à comparer (MLS avant la reprise)
+        teams = one_row_per_team(df).dropna(subset=["Pts/match"])
+        if teams.empty:
+            for chart in (self.scatter, self.points):
+                chart.message("Aucun match joué pour le moment")
+            return
         plot = teams.assign(**{"Buts marqués": teams["BP"], "Buts encaissés": teams["BC"]})
         charts.scatter(self.scatter, plot, "Buts marqués", "Buts encaissés", "Équipe",
                        f"Attaque vs défense - {self.ctx.label}", n_labels=len(teams),
