@@ -75,7 +75,8 @@ class Card(QFrame):
                 head.addWidget(named(QLabel(title), "CardTitle"))
             head.addStretch()
             if hint:
-                head.addWidget(named(QLabel(hint), "CardHint"))
+                self.hint_label = named(QLabel(hint), "CardHint")
+                head.addWidget(self.hint_label)
             self.body.addLayout(head)
 
     def add(self, widget, stretch=0):

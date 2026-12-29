@@ -7,6 +7,7 @@ from ...analysis import (
     absence_impact,
     backtest,
     backtest_summary,
+    group_rows,
     h2h_summary,
     key_players,
     predict_match,
@@ -47,6 +48,12 @@ def _days(rest: dict) -> str:
     return f"{rest['days']} j de repos · {rest['last14']} match(s) sur 14 j"
 
 
+def _standing_row(standings: pd.DataFrame, tid, name: str) -> pd.DataFrame:
+    """Ligne de l'équipe : par identifiant, sinon par nom (secours ESPN : identifiants parfois inconnus)."""
+    row = standings[standings["team_id"] == tid] if pd.notna(tid) else standings.iloc[:0]
+    return row if not row.empty else standings[standings["Équipe"] == name]
+
+
 def compose(event: dict, bundle: dict | None, tm: pd.DataFrame | None, by_id: dict, standings: pd.DataFrame,
             players: pd.DataFrame, teams: pd.DataFrame | None, summary: dict | None, prior: dict | None = None) -> dict:
     """Tout le contenu de l'avant-match (écran et PDF) à partir des données disponibles ; chaque partie manquante
@@ -58,6 +65,8 @@ def compose(event: dict, bundle: dict | None, tm: pd.DataFrame | None, by_id: di
     c = {"event": event, "home": home, "away": away, "info": info,
          "home_short": info.get("home_short") or home, "away_short": info.get("away_short") or away,
          "kickoff": info.get("date") or event.get("date"), "summary": summary, "bundle": bool(bundle)}
+    # secours : des identifiants peuvent manquer, et une clé vide désignerait une équipe au hasard
+    by_id = {tid: name for tid, name in by_id.items() if pd.notna(tid)}
     mh, ma = by_id.get(hid), by_id.get(aid)
     has_tm = tm is not None and not tm.empty
     c["pred"] = predict_match(tm, mh, ma, prior) if has_tm and mh and ma else None
@@ -76,18 +85,25 @@ def compose(event: dict, bundle: dict | None, tm: pd.DataFrame | None, by_id: di
     c["reliable"] = min(c["played"]) >= PREMATCH_MIN_MATCHES
 
     # classement + rang xPts, bilan domicile / extérieur
-    rows = st[st["team_id"].isin([hid, aid])] if not st.empty else st
-    # classements par groupe puis général (MLS : conférences, puis classement d'ensemble) : une ligne par équipe
-    rows = rows.drop_duplicates("team_id") if not rows.empty else rows
+    # plusieurs classements (MLS : conférences et ensemble) : chaque équipe est située dans sa conférence
+    own = group_rows(st) if not st.empty else st
+    rows = own
+    if not own.empty:
+        rows = own.loc[_standing_row(own, hid, home).index.union(_standing_row(own, aid, away).index)]
     shown = (["Groupe"] if "Groupe" in rows else []) + STANDING_COLUMNS  # conférence / groupe de chaque équipe
     table = rows[[col for col in shown if col in rows] + ["team_id"]].copy() if not rows.empty \
         else pd.DataFrame(columns=[*STANDING_COLUMNS, "team_id"])
     if has_tm and not table.empty:
         xt = xg_table(tm).set_index("Équipe")
-        model = table["team_id"].map(by_id)
+        model = table["team_id"].map(by_id).fillna(table["Équipe"])  # sans identifiant : même nom d'équipe
         for col in ("Rang xPts", "xPts", "xG/match", "xGA/match"):
             if col in xt:
                 table[col] = model.map(xt[col])
+        if "Rang xPts" in xt and "Groupe" in own:  # même périmètre que Pos : la conférence ou le groupe
+            xpts = own["team_id"].map(by_id).fillna(own["Équipe"]).map(xt["xPts"])
+            table["Rang xPts"] = xpts.groupby(own["Groupe"]).rank(ascending=False, method="min")
+    if "Groupe" in table:  # « MLS 2026, Eastern Conference » -> « Eastern » : la colonne est étroite (PDF)
+        table["Groupe"] = table["Groupe"].str.replace(r"^MLS[^,]*,\s*| Conference$", "", regex=True)
     c["standings"] = table.reset_index(drop=True)
     if has_tm and mh and ma:
         vs = venue_split(tm)

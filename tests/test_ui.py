@@ -548,3 +548,228 @@ def test_avant_match_classement_par_conference_une_ligne_par_equipe():
     c = compose(event, None, None, {}, standings, pd.DataFrame(), None, None)
     table = c["standings"]
     assert list(table["Équipe"]) == ["A", "B"] and list(table["Groupe"]) == ["Est", "Est"]
+
+
+def test_avant_match_mls_conference_et_rang_xpts_pour_les_deux_equipes(qapp, window, upcoming):
+    """MLS 2026 : classements dans l'ordre Est, ensemble, Ouest. Les deux équipes doivent être situées dans leur
+    conférence (et pas l'une au classement d'ensemble), position comme rang xPts."""
+    import pandas as pd
+
+    from footapp.analysis import xg_table
+
+    w, errors, crashes = window
+    page = _open_prematch(qapp, w, upcoming)
+    hid, aid = upcoming["home_id"], upcoming["away_id"]
+    overall = w.state.standings.drop(columns="Groupe", errors="ignore").sort_values("Pos")
+    others = overall.loc[~overall["team_id"].isin([hid, aid]), "team_id"].tolist()
+    east, west = [*others[::2], hid], [*others[1::2], aid]  # chaque équipe du match dernière de sa conférence
+
+    def conference(name, ids):
+        rows = overall[overall["team_id"].isin(ids)]
+        return rows.assign(Groupe=name, Pos=range(1, len(rows) + 1))
+
+    w.state.standings = pd.concat([conference("Est", east), overall.assign(Groupe="Ensemble"),
+                                   conference("Ouest", west)], ignore_index=True)
+    page._render()
+    table = page.content["standings"].set_index("team_id")
+    assert sorted(table.index) == sorted([hid, aid])
+    assert table.loc[hid, "Groupe"] == "Est" and table.loc[aid, "Groupe"] == "Ouest"
+
+    _, by_id = w.state.model_team_names()
+    xpts = xg_table(w.state.team_matches).set_index("Équipe")["xPts"]
+    for tid, ids in ((hid, east), (aid, west)):
+        ranks = xpts.reindex([by_id[i] for i in ids]).rank(ascending=False, method="min")
+        assert table.loc[tid, "Rang xPts"] == ranks[by_id[tid]]
+    assert not crashes and not errors, (crashes, errors)
+
+
+def _conference_standings(played: int):
+    """Classement MLS tel qu'il est publié sans classement d'ensemble : deux conférences."""
+    import pandas as pd
+
+    return pd.DataFrame({
+        "Groupe": ["Est", "Est", "Ouest", "Ouest"], "Pos": [1, 2, 1, 2], "Équipe": ["A", "B", "C", "D"],
+        "J": [played] * 4, "G": [5, 3, 9, 6], "N": [2] * 4, "P": [3, 5, 0, 2], "BP": [20, 10, 30, 22],
+        "BC": [10] * 4, "Diff": [10, 0, 20, 12], "Pts": [17, 11, 29, 20] if played else [0] * 4,
+        "team_id": [1, 2, 3, 4]})
+
+
+def test_tableau_de_bord_mls_par_conference_classement_calcule(qapp, window):
+    w, errors, crashes = window
+    dashboard = w.page("dashboard")
+    w.state._on_standings(_conference_standings(10))
+    assert dashboard.k_leader.value.text() == "C"
+    table = dashboard.table.model_.dataframe()
+    assert list(table["Équipe"]) == ["C", "D", "A", "B"] and list(table["Pos"]) == [1, 2, 3, 4]
+    assert "calculé" in dashboard.table_hint.text()
+    assert not crashes and not errors, (crashes, errors)
+
+
+def test_tableau_de_bord_sans_match_joue_pas_de_leader(qapp, window):
+    w, _, crashes = window
+    dashboard = w.page("dashboard")
+    w.state._on_standings(_conference_standings(0))
+    assert dashboard.k_leader.value.text() == "—"
+    assert dashboard.k_leader.sub.text() == "aucun match joué"
+    assert dashboard.k_matches.value.text() == "0"
+    # tout le monde à égalité : pas de classement calculé à montrer
+    assert dashboard.table.model_.dataframe().empty and dashboard.table_hint.text() == "aucun match joué"
+    assert not crashes, crashes
+
+
+def test_tableau_de_bord_sans_statistiques_joueurs_rien_de_l_ancienne_competition(qapp, window):
+    """Saison pas encore commencée (MLS 2027) : les tops joueurs de la compétition précédente disparaissent."""
+    from footapp.ui.state import Context
+
+    w, errors, crashes = window
+    dashboard = w.page("dashboard")
+    assert any(name.text() for card in dashboard.leaders for _, _, name, _ in card.rows)
+    ctx = w.state.ctx
+    w.state.set_context(Context(ctx.ut, 1, ctx.competition, "saison sans données"))
+    wait_idle(qapp, w)
+    assert w.state.players.empty
+    for card in dashboard.leaders:
+        assert not any(name.text() or name.toolTip() or value.text() for _, _, name, value in card.rows)
+    assert dashboard.k_players.value.text() == "—" and dashboard.k_xg.value.text() == "—"
+    assert dashboard.table.model_.dataframe().empty
+    assert not crashes and not errors, (crashes, errors)
+
+
+def test_avant_match_secours_sans_identifiants_seules_les_deux_equipes():
+    """Secours ESPN : ni le match ni le classement n'ont d'identifiants. On retrouve les équipes par leur nom, sans
+    afficher tout le classement ; la conférence est donnée sans le nom de la compétition."""
+    from datetime import datetime
+
+    import pandas as pd
+
+    from footapp.ui.pages.prematch import compose
+
+    standings = pd.DataFrame({
+        "Groupe": ["MLS 2027, Eastern Conference"] * 2 + ["MLS 2027, Western Conference"] * 2,
+        "Pos": [1, 2, 1, 2], "Équipe": ["A", "B", "C", "D"], "J": [3] * 4, "Pts": [9, 6, 9, 6], "Diff": [3, 1, 3, 1],
+        "BP": [5] * 4, "BC": [2] * 4, "team_id": [None] * 4})
+    for ids in ((None, None), (7, None)):
+        event = {"id": -1, "home": "D", "away": "A", "home_id": ids[0], "away_id": ids[1],
+                 "date": datetime(2027, 3, 6, 19)}
+        table = compose(event, None, None, {}, standings, pd.DataFrame(), None, None)["standings"]
+        assert list(table["Équipe"]) == ["A", "D"], table
+        assert list(table["Groupe"]) == ["Eastern", "Western"]
+        assert list(table["Pos"]) == [1, 2]
+
+
+def test_tableau_de_bord_aide_du_classement_remise_a_zero(qapp, window):
+    """La mention « calculé » ne reste pas quand le classement suivant est publié, ni au-dessus d'une table vide."""
+    from footapp.ui.state import Context
+
+    w, _, crashes = window
+    dashboard = w.page("dashboard")
+    league = w.state.standings
+    w.state._on_standings(_conference_standings(10))
+    w.state._on_standings(league)
+    assert dashboard.table_hint.text() == "top 8"
+    w.state._on_standings(_conference_standings(10))
+    w.state.set_context(Context(w.state.ctx.ut, 1, w.state.ctx.competition, "saison sans données"))
+    assert dashboard.table_hint.text() == "top 8"
+    wait_idle(qapp, w)
+    assert not crashes, crashes
+
+
+def test_tableau_de_bord_le_tri_choisi_survit_au_changement_de_saison(qapp, window):
+    from PySide6.QtCore import Qt
+
+    from footapp.ui.state import Context
+
+    w, _, crashes = window
+    dashboard = w.page("dashboard")
+    ctx, league = w.state.ctx, w.state.standings
+    column = list(dashboard.table.model_.dataframe().columns).index("Diff")
+    dashboard.table.sortByColumn(column, Qt.SortOrder.AscendingOrder)
+    w.state.set_context(Context(ctx.ut, 1, ctx.competition, "saison sans données"))
+    wait_idle(qapp, w)
+    w.state._on_standings(league)
+    header = dashboard.table.horizontalHeader()
+    assert (header.sortIndicatorSection(), header.sortIndicatorOrder()) == (column, Qt.SortOrder.AscendingOrder)
+    assert not crashes, crashes
+
+
+def test_tableau_de_bord_classement_en_echec_rien_de_l_ancienne_competition(qapp, window):
+    """Toutes les sources en échec : ni le classement ni les joueurs suivis de la compétition précédente."""
+    from footapp.api.sofascore import ApiError
+    from footapp.ui.state import Context
+
+    def fail(*args, **kwargs):
+        raise ApiError("indisponible (test)")
+
+    w, _, crashes = window
+    dashboard = w.page("dashboard")
+    w.state.toggle_follow(int(w.state.players.iloc[0]["player_id"]), "Suivi", "Équipe")
+    assert not dashboard.watch_table.model_.dataframe().empty
+    w.state.data.standings = fail
+    w.state.data.player_season_stats = fail
+    ctx = w.state.ctx
+    try:
+        w.state.set_context(Context(ctx.ut, 1, ctx.competition, "en échec"))
+        wait_idle(qapp, w)
+        assert dashboard.table.model_.dataframe().empty
+        assert dashboard.watch_table.model_.dataframe().empty
+    finally:
+        w.state.toggle_follow(next(iter(w.state.watchlist())), "Suivi", "Équipe")
+    assert not crashes, crashes
+
+
+def test_tableau_de_bord_logos_effaces_au_changement_de_competition(qapp, window):
+    from PySide6.QtGui import QPixmap
+
+    from footapp.ui.state import Context
+
+    w, _, crashes = window
+    cards = w.page("dashboard").leaders
+    pixmap = QPixmap(18, 18)
+    pixmap.fill()
+    w.state.logo = lambda kind, obj_id, size=18: pixmap
+    cards[0]._refresh_logos()
+    assert not cards[0].rows[0][1].pixmap().isNull()
+    ctx = w.state.ctx
+    w.state.set_context(Context(ctx.ut, 1, ctx.competition, "saison sans données"))
+    assert all(logo.pixmap().isNull() for card in cards for _, logo, _, _ in card.rows)
+    wait_idle(qapp, w)
+    cards[0]._refresh_logos()  # une image qui arrive plus tard redessine les logos
+    assert all(logo.pixmap().isNull() for card in cards for _, logo, _, _ in card.rows)
+    assert not crashes, crashes
+
+
+def test_tableau_de_bord_saison_sans_xg(qapp, window):
+    """MLS 2015 et 2020 : Sofascore ne publie pas les xG. Pas d'erreur, et pas de « 0.0 » inventé."""
+    import numpy as np
+
+    w, errors, crashes = window
+    dashboard = w.page("dashboard")
+    w.state._on_players(w.state.players.assign(expectedGoals=np.nan))
+    assert dashboard.k_xg.value.text() == "—" and dashboard.k_xg.sub.text() == "xG non publiés"
+    assert dashboard.k_players.value.text() != "—"
+    assert not crashes and not errors, (crashes, errors)
+
+
+def test_avant_match_secours_sans_identifiants_pas_les_chiffres_d_un_autre_club():
+    """Classement Understat : sans identifiants, l'index des équipes du modèle n'a qu'une clé vide. Les xPts de la
+    ligne viennent du même nom d'équipe, jamais du club rangé sous cette clé."""
+    from datetime import datetime
+
+    import pandas as pd
+
+    from footapp.ui.pages.prematch import compose
+
+    standings = pd.DataFrame({
+        "Pos": [1, 2, 3], "Équipe": ["A", "B", "C"], "J": [2] * 3, "Pts": [6, 3, 0], "Diff": [2, 0, -2],
+        "BP": [3] * 3, "BC": [1] * 3, "team_id": [None] * 3})
+    tm = pd.DataFrame([{"date": datetime(2026, 9, day), "team": team, "opponent": "?", "venue": "Dom.",
+                        "gf": 1, "ga": 1, "pts": 1, "result": "N", "xg": xg, "xga": 1.0, "xpts": xg, "npxg": xg,
+                        "npxga": 1.0, "ppda_att": None, "ppda_def": None, "oppda_att": None, "oppda_def": None,
+                        "deep": None, "deep_allowed": None}
+                       for day in (1, 8) for team, xg in (("A", 0.5), ("B", 1.0), ("C", 2.5))])
+    tm[["ppda_att", "ppda_def", "oppda_att", "oppda_def"]] = float("nan")
+    event = {"id": -1, "home": "A", "away": "B", "home_id": 7, "away_id": None, "date": datetime(2026, 9, 20)}
+    c = compose(event, None, tm, {None: "C"}, standings, pd.DataFrame(), None, None)
+    assert list(c["standings"]["Équipe"]) == ["A", "B"]
+    assert list(c["standings"]["xPts"]) == [1.0, 2.0] and list(c["standings"]["Rang xPts"]) == [3, 2]
+    assert c["pred"] is None  # équipes non identifiées : pas de pronostic avec le modèle d'un autre club

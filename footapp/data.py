@@ -596,6 +596,11 @@ class FootData:
         if not rounds:  # saison sans journées chez Sofascore (MLS 2026…) : semaines calendaires
             return self._week_rounds(ut, sid)
         current = (data.get("currentRound") or {}).get("round")
+        if all(r["slug"] for r in rounds):
+            # seules les phases finales sont publiées (MLS 2023-2026) : la saison régulière n'existe qu'en semaines
+            weeks, week = self._week_rounds(ut, sid)
+            if weeks:
+                return weeks + rounds, week
         return rounds, current
 
     def round_events(self, ut: int, sid: int, rnd: dict) -> list[dict]:
@@ -1033,6 +1038,7 @@ class FootData:
             events += [e for e in round_events if e["status"] == "finished"]
             if round_events and all(e["status"] == "notstarted" for e in round_events):
                 break  # journées suivantes pas encore jouées
+        events = list({e["id"]: e for e in events}.values())  # un match peut être dans sa semaine et sa phase
         rows = []
         for i, e in enumerate(events):
             if progress and i % 5 == 0:
@@ -1065,12 +1071,12 @@ class FootData:
     def _upcoming_events(self, ut: int, sid: int, limit: int) -> list[dict]:
         rounds, current = self.rounds(ut, sid)
         idx = next((i for i, r in enumerate(rounds) if r["round"] == current and not r.get("slug")), 0)
-        events = []
+        events: dict[int, dict] = {}  # par identifiant : un match peut être dans sa semaine et sa phase
         for rnd in rounds[idx: idx + 3]:
-            events += [e for e in self.round_events(ut, sid, rnd) if e["status"] == "notstarted"]
+            events.update((e["id"], e) for e in self.round_events(ut, sid, rnd) if e["status"] == "notstarted")
             if len(events) >= limit:
                 break
-        return events[:limit]
+        return list(events.values())[:limit]
 
     # --- avant-match (6 requêtes légères par match, aucune au démarrage) -------------------------
     def event_info(self, eid: int) -> dict:

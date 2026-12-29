@@ -14,7 +14,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from ...analysis import one_row_per_team
+from ...analysis import one_row_per_team, overall_table
 from .. import charts, theme
 from ..widgets import Card, ChartWidget, DataTable, KpiTile, chart_card, icon, named, table_card
 from . import Page
@@ -75,6 +75,18 @@ class LeaderCard(Card):
         self.team_ids: list[int | None] = [None] * 5
         state.images.loaded.connect(self._refresh_logos)
 
+    def _blank(self, i: int):
+        _rank, _logo, name, value = self.rows[i]
+        name.setText("")
+        name.setToolTip("")
+        value.setText("")
+        self.team_ids[i] = None
+
+    def clear(self):
+        for i in range(len(self.rows)):
+            self._blank(i)
+        self._refresh_logos()
+
     def update_data(self, df: pd.DataFrame):
         top = df[df["minutesPlayed"] >= self.min_minutes].dropna(subset=[self.metric_key])
         top = top.nlargest(5, self.metric_key)
@@ -89,9 +101,7 @@ class LeaderCard(Card):
                 # secours Understat : pas d'identifiant d'équipe (donc pas de logo)
                 self.team_ids[i] = int(r.team_id) if pd.notna(r.team_id) else None
             else:
-                name.setText("")
-                value.setText("")
-                self.team_ids[i] = None
+                self._blank(i)
         self._refresh_logos()
 
     def _refresh_logos(self, *_):
@@ -145,7 +155,9 @@ class DashboardPage(Page):
                                                 self.watch_table.model_.refresh_icons()))
         self.chart = ChartWidget()
         bottom = QSplitter(Qt.Orientation.Horizontal)
-        bottom.addWidget(table_card(self.table, "Classement", "top 8"))
+        standings_card = table_card(self.table, "Classement", "top 8")
+        self.table_hint = standings_card.hint_label
+        bottom.addWidget(standings_card)
         bottom.addWidget(chart_card(self.chart))
         bottom.setSizes([420, 700])
         bottom.setMinimumHeight(430)
@@ -165,28 +177,50 @@ class DashboardPage(Page):
     def _on_context(self, ctx):
         for k in (self.k_matches, self.k_goals, self.k_xg, self.k_players, self.k_leader):
             k.set("…")
+        for card in self.leaders:  # rien de la compétition précédente si la nouvelle n'a pas de données
+            card.clear()
+        self._clear_rows(self.watch_table)
+        self._clear_standings()
         self.chart.message("Chargement…")
+
+    @staticmethod
+    def _clear_rows(table):
+        """Vide une table en gardant ses colonnes, donc le tri choisi."""
+        table.set_dataframe(table.model_.dataframe().iloc[:0])
+
+    def _clear_standings(self):
+        self._clear_rows(self.table)
+        self.table_hint.setText("top 8")
 
     def _on_standings(self, df):
         if df.empty:
-            self.table.set_dataframe(df)
+            self._clear_standings()
             return
-        df = one_row_per_team(df)
+        df, computed = overall_table(df)
         played = int(df["J"].sum() // 2)
+        unranked = computed and not played  # tout le monde à égalité : aucun classement calculé à montrer
+        hint = "top 8 · tous groupes confondus, calculé" if computed else "top 8"
+        self.table_hint.setText("aucun match joué" if unranked else hint)
         goals = int(df["BP"].sum())
         self.k_matches.set(str(played), self.ctx.label)
         self.k_goals.set(str(goals), f"{goals / played:.2f} par match" if played else "")
         leader = df.sort_values("Pos").iloc[0]
-        self.k_leader.set(leader["Équipe"], f"{leader['Pts']} pts · {leader['G']}V {leader['N']}N {leader['P']}D")
+        if played:
+            self.k_leader.set(leader["Équipe"], f"{leader['Pts']} pts · {leader['G']}V {leader['N']}N {leader['P']}D")
+        else:
+            self.k_leader.set("—", "aucun match joué")
         self.k_leader.value.setStyleSheet("font-size: 15pt;")
         self.k_leader.value.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
-        top = df.sort_values("Pos").head(8)[["Pos", "Équipe", "J", "Diff", "Pts", "team_id"]]
+        top = df.sort_values("Pos").head(0 if unranked else 8)[["Pos", "Équipe", "J", "Diff", "Pts", "team_id"]]
         self.table.set_dataframe(top)
         self._update_xg()
 
     def _on_players(self, df):
         if df.empty:
             self.chart.message("Pas de statistiques joueurs pour cette compétition")
+            self.k_players.set("—")
+            self.k_xg.set("—")
+            self._update_watchlist()
             return
         self.k_players.set(str(len(df)), f"{int((df['minutesPlayed'] >= 270).sum())} avec ≥ 270 min")
         self._update_watchlist()
@@ -199,6 +233,8 @@ class DashboardPage(Page):
         charts.scatter(self.chart, shooters, "xG", "Buts", "player", "Finition : buts vs expected goals",
                        extra_col="team", label_index=extremes,
                        subtitle="Au-dessus de la tendance = finition supérieure aux occasions · survolez un point")
+        if not self.chart.figure.axes:  # aucun xG publié (MLS 2015, 2020) : le graphique affiche son message
+            return
         ax = self.chart.figure.axes[0]
         lim = max(shooters["xG"].max(), shooters["Buts"].max()) * 1.05
         ax.plot([0, lim], [0, lim], color=theme.MUTED, lw=1, ls=":")
@@ -229,6 +265,9 @@ class DashboardPage(Page):
     def _update_xg(self):
         players, standings = self.state.players, self.state.standings
         if players.empty:
+            return
+        if not players["expectedGoals"].notna().any():
+            self.k_xg.set("—", "xG non publiés")
             return
         xg = players["expectedGoals"].sum()
         goals = one_row_per_team(standings)["BP"].sum() if not standings.empty else players["goals"].sum()
