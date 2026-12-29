@@ -502,6 +502,37 @@ def test_classement_d_ensemble_et_par_conference_sans_doublon(qapp, window):
     assert not crashes and not errors, (crashes, errors)
 
 
+def test_classement_avant_le_premier_match(qapp, window):
+    """MLS 2027 : classement publié sans aucun match joué. Les graphiques l'annoncent au lieu de planter, puis ne
+    comparent que les équipes qui ont joué."""
+    import pandas as pd
+
+    def standings(j: list[int]) -> pd.DataFrame:
+        return pd.DataFrame({
+            "Pos": [1, 2, 3, 4], "Équipe": ["A", "B", "C", "D"], "J": j, "G": j, "N": [0] * 4, "P": [0] * 4,
+            "BP": j, "BC": [0] * 4, "Diff": j, "Pts": [3 * n for n in j],
+            "Pts/match": [3.0 if n else None for n in j], "team_id": [1, 2, 3, 4]})
+
+    w, errors, crashes = window
+    w.show_page("standings")
+    wait_idle(qapp, w)
+    page = w.page("standings")
+
+    w.state._on_standings(standings([0] * 4))
+    wait_idle(qapp, w)
+    assert len(page.table.model_.dataframe()) == 4  # le tableau reste affiché
+    for chart in (page.scatter, page.points):
+        assert [t.get_text() for t in chart.figure.texts] == ["Aucun match joué pour le moment"]
+    page._on_team_matches(pd.DataFrame())  # onglet xG : aucun match à compter
+    assert [t.get_text() for t in page.luck_chart.figure.texts] == ["Aucun match joué"]
+
+    w.state._on_standings(standings([1, 1, 0, 0]))
+    wait_idle(qapp, w)
+    assert len(page.points.figure.axes[0].patches) == 2
+    assert len(page.scatter.figure.axes[0].collections[0].get_offsets()) == 2
+    assert not crashes and not errors, (crashes, errors)
+
+
 def test_journee_dont_le_seul_match_commence_est_en_direct(qapp, window):
     """Aucun match terminé mais un en direct : la page reste sur la journée et l'affiche."""
     from datetime import datetime
